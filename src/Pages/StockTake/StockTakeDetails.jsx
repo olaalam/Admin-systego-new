@@ -643,10 +643,7 @@ export default function StockTakeDetails() {
       setImportLoading(true);
       const response = await api.post(
         `/api/admin/stocktake/${id}/import`,
-        formData,
-        {
-          headers: { "Content-Type": "multipart/form-data" },
-        }
+        formData
       );
 
       if (response.data?.success) {
@@ -802,6 +799,7 @@ export default function StockTakeDetails() {
                   onChange={(e) => {
                     if (e.target.files?.[0]) {
                       handleImport(e.target.files[0]);
+                      e.target.value = "";
                     }
                   }}
                 />

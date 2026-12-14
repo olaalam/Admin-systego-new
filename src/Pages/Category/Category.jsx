@@ -133,23 +133,11 @@ const Category = () => {
   const handleImport = async (file) => {
     if (!file) return;
 
-    // 1. إنشاء الـ FormData
     const formData = new FormData();
-
-    // تأكد أن المفتاح "file" يطابق تماماً ما يتوقعه الباك إند (كما رأينا في Postman)
     formData.append("file", file);
 
     try {
-      // 2. إرسال البيانات مع تحديد الـ Headers
-      // نمرر الـ formData كأول باراميتر (body)
-      // والـ config كالتالث باراميتر لضبط الـ headers
-      await postData(formData, null, {
-        headers: {
-          "Content-Type": "multipart/form-data",
-        },
-      });
-
-      // 3. تحديث الجدول بعد النجاح
+      await postData(formData);
       refetch();
       console.log("Import successful");
     } catch (err) {
