@@ -59,8 +59,9 @@ const Product = () => {
   const [priceDialogProduct, setPriceDialogProduct] = useState(null);
   const [bulkDeleting, setBulkDeleting] = useState(false);
   const [isTrashOpen, setIsTrashOpen] = useState(false);
-  const { postData, loading: importing } = usePost("/api/admin/product/import");
-
+  const [importing, setImporting] = useState(false);
+  const [importReview, setImportReview] = useState(null);
+  const [importFile, setImportFile] = useState(null);
   const { postData: searchByCode, loading: searchingByCode } =
     usePost("/api/admin/product/code");
 
@@ -231,74 +232,90 @@ const Product = () => {
   const handleImport = async (file) => {
     if (!file) return;
 
+    if (!/\.(xlsx|xls)$/i.test(file.name)) {
+      toast.error(t("ProductImportExcelOnly"));
+      return;
+    }
+
+    if (file.size > 5 * 1024 * 1024) {
+      toast.error(t("ProductImportFileTooLarge"));
+      return;
+    }
+
     const formData = new FormData();
     formData.append("file", file);
+    formData.append("mode", "validate");
+    formData.append("skipExisting", "true");
 
+    setImportFile(file);
+    setImporting(true);
     try {
-      // 1. استلام الاستجابة من طلب الـ Post
-      const res = await postData(formData, null, {
-        headers: {
-          "Content-Type": "multipart/form-data",
-        },
-      });
-
-      if (res?.success) {
-        const { failed, failed_count, success_count, total } = res.data;
-
-        if (failed_count > 0) {
-          // 2. تجميع كل الأخطاء في نص واحد مع فواصل أسطر
-          const errorMessages = failed
-            .map((item) => `• ${item.name}: ${item.reason}`)
-            .join('\n');
-
-          // 3. عرض رسالة Toast واحدة تحتوي على كل التفاصيل
-          toast.error(
-            <div className="text-xs">
-              <p className="font-bold mb-1">
-                Import completed with {failed_count} errors:
-              </p>
-              <div className="whitespace-pre-line opacity-90">
-                {errorMessages}
-              </div>
-            </div>,
-            {
-              autoClose: 8000, // وقت أطول للقراءة
-              className: "min-w-[300px]"
-            }
-          );
-        } else {
-          toast.success(t("Import successful"));
-        }
-
-        refetch();
-      }
+      const response = await api.post("/api/admin/product/import", formData);
+      setImportReview(response.data?.data || response.data);
     } catch (err) {
-      console.error("Import error:", err);
-      toast.error(t("Import failed"));
+      const responseData = err.response?.data;
+      if (responseData?.data) {
+        setImportReview(responseData.data);
+      } else {
+        toast.error(responseData?.message || t("Import failed"));
+        console.error("Product import validation failed:", err);
+      }
+    } finally {
+      setImporting(false);
     }
   };
-  const downloadTemplate = () => {
-    const templateData = [
-      {
-        Name: "",
-        Category: "",
-        Brand: "",
-        Price: "",
-        "Whole Price": "",
-        Stock: "",
-        Unit: "",
-        "Min Sale Qty": "",
-        "Has Expiry": "Yes/No",
-        "Expiry Date": "DD/MM/YYYY",
-        "Variable Price": "Yes/No",
-      },
-    ];
 
-    const ws = XLSX.utils.json_to_sheet(templateData);
-    const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, ws, "Template");
+  const handleCommitImport = async () => {
+    if (!importFile || !importReview?.valid) return;
 
-    XLSX.writeFile(wb, "products_import_template.xlsx");
+    const formData = new FormData();
+    formData.append("file", importFile);
+    formData.append("mode", "commit");
+    formData.append("skipExisting", "true");
+
+    setImporting(true);
+    try {
+      const response = await api.post("/api/admin/product/import", formData);
+      const result = response.data?.data || response.data;
+      if (!response.data?.success || result?.valid === false) {
+        setImportReview(result);
+        return;
+      }
+
+      toast.success(t("Import successful"));
+      setImportReview(null);
+      setImportFile(null);
+      refetch();
+    } catch (err) {
+      const responseData = err.response?.data;
+      if (responseData?.data) {
+        setImportReview(responseData.data);
+      } else {
+        toast.error(responseData?.message || t("Import failed"));
+        console.error("Product import commit failed:", err);
+      }
+    } finally {
+      setImporting(false);
+    }
+  };
+
+  const downloadTemplate = async () => {
+    try {
+      const response = await api.get("/api/admin/product/import/template", {
+        responseType: "blob",
+      });
+      const url = window.URL.createObjectURL(response.data);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = "systego-products-import-template.xlsx";
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.setTimeout(() => window.URL.revokeObjectURL(url), 1000);
+    } catch (err) {
+      toast.error(err.response?.data?.message || t("ProductTemplateDownloadFailed"));
+      console.error("Product import template download failed:", err);
+    }
   };
 
   const formatDate = (dateString) => {
@@ -579,6 +596,7 @@ const Product = () => {
         onBulkDelete={handleBulkDelete}
         onExport={handleExport}
         onImport={handleImport}
+        importAccept=".xlsx,.xls"
         onSearchApi={handleSearchByCode}
         loading={loading || importing}
         downloadTemplate={downloadTemplate}
@@ -623,6 +641,111 @@ const Product = () => {
           product={priceDialogProduct}
           onCancel={() => setPriceDialogProduct(null)}
         />
+      )}
+
+      {importReview && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+          <section
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="product-import-title"
+            className="max-h-[90vh] w-full max-w-3xl overflow-y-auto rounded-xl bg-white p-5 shadow-xl"
+          >
+            <div className="mb-4 flex items-start justify-between gap-4">
+              <div>
+                <h2 id="product-import-title" className="text-xl font-semibold text-gray-900">
+                  {t("ProductImportReview")}
+                </h2>
+                <p className="mt-1 break-all text-sm text-gray-500">{importFile?.name}</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  setImportReview(null);
+                  setImportFile(null);
+                }}
+                disabled={importing}
+                className="rounded-md px-2 py-1 text-gray-500 hover:bg-gray-100 disabled:opacity-50"
+                aria-label={t("Close")}
+              >
+                ×
+              </button>
+            </div>
+
+            <p className={`mb-4 rounded-lg p-3 text-sm ${importReview.valid ? "bg-green-50 text-green-800" : "bg-red-50 text-red-800"}`}>
+              {importReview.message || (importReview.valid ? t("ProductImportValidationPassed") : t("ProductImportValidationFailed"))}
+            </p>
+
+            <div className="mb-5 grid grid-cols-2 gap-3 sm:grid-cols-4">
+              {[
+                [t("Products"), importReview.total_products ?? 0],
+                [t("Variations"), importReview.total_variations ?? 0],
+                [t("Skipped"), importReview.skipped_count ?? importReview.skipped?.length ?? 0],
+                [t("Errors"), importReview.error_count ?? importReview.errors?.length ?? 0],
+              ].map(([label, value]) => (
+                <div key={label} className="rounded-lg border border-gray-200 p-3">
+                  <div className="text-xs text-gray-500">{label}</div>
+                  <div className="mt-1 text-lg font-semibold text-gray-900">{value}</div>
+                </div>
+              ))}
+            </div>
+
+            {!!importReview.errors?.length && (
+              <div className="mb-4">
+                <h3 className="mb-2 font-semibold text-red-700">{t("Errors")}</h3>
+                <ul className="space-y-2">
+                  {importReview.errors.map((item, index) => (
+                    <li key={`${item.sheet}-${item.row}-${index}`} className="rounded-lg bg-red-50 p-3 text-sm text-red-800">
+                      <span className="font-semibold">{item.sheet} · {t("Row")} {item.row}</span>
+                      {item.field && <span> · {item.field}</span>}
+                      {item.product && <span> · {item.product}</span>}
+                      <p className="mt-1">{item.message}</p>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
+            {!!importReview.skipped?.length && (
+              <div className="mb-4">
+                <h3 className="mb-2 font-semibold text-amber-700">{t("Skipped")}</h3>
+                <ul className="space-y-2">
+                  {importReview.skipped.map((item, index) => (
+                    <li key={`${item.sheet}-${item.row}-${index}`} className="rounded-lg bg-amber-50 p-3 text-sm text-amber-800">
+                      <span className="font-semibold">{item.sheet} · {t("Row")} {item.row}</span>
+                      {item.product && <span> · {item.product}</span>}
+                      <p className="mt-1">{item.reason}</p>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
+
+            <div className="mt-5 flex flex-wrap justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setImportReview(null);
+                  setImportFile(null);
+                }}
+                disabled={importing}
+                className="rounded-lg border border-gray-300 px-4 py-2 text-sm hover:bg-gray-50 disabled:opacity-50"
+              >
+                {t("Close")}
+              </button>
+              {importReview.valid && importReview.mode !== "commit" && (
+                <button
+                  type="button"
+                  onClick={handleCommitImport}
+                  disabled={importing}
+                  className="rounded-lg bg-primary px-4 py-2 text-sm font-medium text-white hover:opacity-90 disabled:opacity-50"
+                >
+                  {importing ? t("Importing") : t("ProductImportCommit")}
+                </button>
+              )}
+            </div>
+          </section>
+        </div>
       )}
 
       {/* Trash Modal */}

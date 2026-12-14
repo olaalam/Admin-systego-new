@@ -38,6 +38,7 @@ export default function DataTable({
   onSearchApi = null,
   onExport = null,
   onImport = null,
+  importAccept = ".xlsx,.xls,.csv",
   downloadTemplate = null,
   onRowClick = null,
   moduleName = null,
@@ -262,7 +263,7 @@ export default function DataTable({
 
         <div className="flex flex-wrap gap-2 sm:gap-3 items-center w-full sm:w-auto">
           <div className="flex flex-wrap gap-1.5 sm:gap-2 w-full sm:w-auto">
-            {downloadTemplate && (
+            {downloadTemplate && canView && (
               <button
                 onClick={() => {
                   if (typeof downloadTemplate === "function") {
@@ -285,7 +286,7 @@ export default function DataTable({
                 <span className="hidden sm:inline">{t("Import")}</span>
                 <input
                   type="file"
-                  accept=".xlsx,.xls,.csv"
+                  accept={importAccept}
                   className="hidden"
                   onChange={(e) => {
                     if (e.target.files?.[0]) {
