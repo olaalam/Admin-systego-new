@@ -96,7 +96,11 @@ const EMPTY_FORM = {
   fontStyle: "Cairo",
   colors: {},
   sections: [],
+  availablePrice: false,
 };
+
+/* API may return boolean or "true"/"false" string */
+const toBool = (v) => v === true || v === "true" || v === 1;
 
 /* Fallback colors used when a theme's defaultConfig has no `colors` key */
 const DEFAULT_COLORS = {
@@ -386,6 +390,7 @@ export default function Ecommerce() {
       fontStyle: s.fontStyle || "Cairo",
       colors: s.colors || {},
       sections: normalizeSections(s.sections, slug),
+      availablePrice: toBool(s.availablePrice),
     });
   }, [settingsRes]);
 
@@ -528,6 +533,7 @@ export default function Ecommerce() {
       fontStyle: s.fontStyle || "Cairo",
       colors: s.colors || {},
       sections: normalizeSections(s.sections, slug),
+      availablePrice: toBool(s.availablePrice),
     });
     toast.info(t("storeSettings.toasts.changesReset"));
   };
@@ -712,6 +718,28 @@ export default function Ecommerce() {
                 }
                 className="w-full bg-gray-50 border border-gray-200 text-gray-900 rounded-xl px-5 py-3.5 focus:outline-none focus:ring-2 focus:ring-indigo-500/40"
                 placeholder={t("storeSettings.general.storeNamePlaceholder")}
+              />
+            </div>
+
+            <div className="flex items-center justify-between gap-4 rounded-xl border border-gray-200 bg-gray-50 px-5 py-4">
+              <div>
+                <p className="text-sm font-semibold text-gray-700">
+                  {t("storeSettings.general.showPrices", "Show prices")}
+                </p>
+                <p className="text-xs text-gray-400 mt-0.5">
+                  {t(
+                    "storeSettings.general.showPricesHint",
+                    "Display product prices on the storefront menu",
+                  )}
+                </p>
+              </div>
+              <Toggle
+                checked={!!formData.availablePrice}
+                disabled={!canEdit}
+                isRTL={isRTL}
+                onChange={(val) =>
+                  setFormData((prev) => ({ ...prev, availablePrice: val }))
+                }
               />
             </div>
           </div>
