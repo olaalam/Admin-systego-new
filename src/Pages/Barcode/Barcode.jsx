@@ -29,11 +29,9 @@ const PrintBarcode = () => {
     showProductName: true,
     showPrice: true,
     showPromotionalPrice: true,
-    showBusinessName: true,
     showBrand: true,
     productNameSize: 15,
     priceSize: 15,
-    businessNameSize: 15,
     brandSize: 15,
   });
 
@@ -186,7 +184,6 @@ const PrintBarcode = () => {
         ...labelConfig,
         productNameSize: parseInt(labelConfig.productNameSize),
         priceSize: parseInt(labelConfig.priceSize),
-        businessNameSize: parseInt(labelConfig.businessNameSize),
         brandSize: parseInt(labelConfig.brandSize),
       },
       paperSize: selectedPaperSize,
@@ -217,7 +214,7 @@ const PrintBarcode = () => {
   };
 
   // --- Barcode Preview Component ---
-  const BarcodePreview = ({ product, size, labelConfig, businessName }) => {
+  const BarcodePreview = ({ product, size, labelConfig }) => {
     const getPreviewStyle = () => {
       const dimensions = size?.labelSize?.match(
         /(\d+\.?\d*)mm\s*×\s*(\d+\.?\d*)mm/,
@@ -236,14 +233,6 @@ const PrintBarcode = () => {
         className="border border-gray-300 rounded bg-white shadow-sm p-2 flex flex-col items-center justify-center text-center overflow-hidden"
         style={getPreviewStyle()}
       >
-        {labelConfig.showBusinessName && (
-          <div
-            className="font-bold uppercase tracking-tighter leading-none mb-1 text-gray-800"
-            style={{ fontSize: `${labelConfig.businessNameSize}px` }}
-          >
-            {businessName}
-          </div>
-        )}
         {labelConfig.showBrand && product.brandName && (
           <div
             className="font-semibold text-gray-600 italic leading-none mb-1"
@@ -462,8 +451,8 @@ const PrintBarcode = () => {
           )}
 
           {/* Settings Section */}
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-8 bg-gray-50/50 p-6 rounded-2xl border border-gray-100">
-            {["productName", "price", "businessName", "brand"].map((item) => (
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-8 bg-gray-50/50 p-6 rounded-2xl border border-gray-100">
+            {["productName", "price", "brand"].map((item) => (
               <div key={item} className="space-y-2">
                 <label className="flex items-center gap-2 cursor-pointer group">
                   <input
@@ -535,7 +524,6 @@ const PrintBarcode = () => {
                       product={prod}
                       size={labelSizes.find((s) => s.id === selectedPaperSize)}
                       labelConfig={labelConfig}
-                      businessName="WegoStation"
                     />
                   ))}
                 </div>
