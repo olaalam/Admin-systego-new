@@ -7,6 +7,19 @@ import { toast } from "react-toastify";
 import SmartSearch from "@/components/SmartSearch";
 import { useTranslation } from "react-i18next";
 
+const CUSTOM_LABEL_SIZES = [
+  {
+    id: "60x20",
+    name: "60×20mm • Xprinter XP-233B (20–60mm)",
+    description: "Thermal label 60×20mm for Xprinter XP-233B (20–60mm width)",
+    paperType: "Thermal",
+    labelsPerSheet: 1,
+    labelSize: "60mm × 20mm",
+    recommended: true,
+    useCase: "Xprinter XP-233B (USB - ESC/POS)",
+  },
+];
+
 const PrintBarcode = () => {
   // Data Fetching
   const { data: productsData, loading: productsLoading } =
@@ -36,7 +49,14 @@ const PrintBarcode = () => {
   });
 
   const products = productsData?.products || [];
-  const labelSizes = sizesData?.labelSizes || [];
+  const apiLabelSizes = sizesData?.labelSizes || [];
+  const labelSizes = [
+    ...apiLabelSizes,
+    ...CUSTOM_LABEL_SIZES.filter(
+      (customSize) =>
+        !apiLabelSizes.some((apiSize) => apiSize.id === customSize.id),
+    ),
+  ];
 
   // =========================================================
   // Helper: بناء اسم الـ variation
@@ -215,63 +235,91 @@ const PrintBarcode = () => {
 
   // --- Barcode Preview Component ---
   const BarcodePreview = ({ product, size, labelConfig }) => {
+    const dimensions = size?.labelSize?.match(
+      /(\d+\.?\d*)mm\s*[×x]\s*(\d+\.?\d*)mm/i,
+    );
+    const widthMm = dimensions ? parseFloat(dimensions[1]) : null;
+    const heightMm = dimensions ? parseFloat(dimensions[2]) : null;
+    const isCompactHeight = heightMm !== null && heightMm <= 25;
+
     const getPreviewStyle = () => {
-      const dimensions = size?.labelSize?.match(
-        /(\d+\.?\d*)mm\s*×\s*(\d+\.?\d*)mm/,
-      );
-      if (!dimensions) return { width: "150px", height: "80px" };
-      const width = parseFloat(dimensions[1]) * 3.5;
-      const height = parseFloat(dimensions[2]) * 3.5;
+      if (!widthMm || !heightMm) {
+        return { width: "200px", minHeight: "88px" };
+      }
+
+      const scale = isCompactHeight ? 4 : 3.5;
       return {
-        width: `${Math.min(width, 250)}px`,
-        height: `${Math.min(height, 150)}px`,
+        width: `${Math.min(Math.max(widthMm * scale, 180), 280)}px`,
+        minHeight: `${Math.min(Math.max(heightMm * scale, 76), 160)}px`,
       };
+    };
+
+    const getScaledFontSize = (configuredSize, maxCompactSize = 11) => {
+      const parsed = parseFloat(configuredSize) || 12;
+      return isCompactHeight ? Math.min(parsed, maxCompactSize) : parsed;
     };
 
     return (
       <div
-        className="border border-gray-300 rounded bg-white shadow-sm p-2 flex flex-col items-center justify-center text-center overflow-hidden"
+        className={`border border-gray-300 rounded-md bg-white shadow-sm flex flex-col items-center justify-center text-center overflow-hidden ${
+          isCompactHeight ? "px-2.5 py-1.5 gap-0.5" : "p-2.5 gap-1"
+        }`}
         style={getPreviewStyle()}
       >
         {labelConfig.showBrand && product.brandName && (
           <div
-            className="font-semibold text-gray-600 italic leading-none mb-1"
-            style={{ fontSize: `${labelConfig.brandSize}px` }}
+            className="font-semibold text-gray-600 italic leading-tight line-clamp-1"
+            style={{
+              fontSize: `${getScaledFontSize(labelConfig.brandSize, 10)}px`,
+            }}
           >
             {product.brandName}
           </div>
         )}
+
         {labelConfig.showProductName && (
           <div
-            className="font-medium leading-none mb-1 line-clamp-1"
-            style={{ fontSize: `${labelConfig.productNameSize}px` }}
+            className="font-medium text-gray-900 leading-tight line-clamp-1"
+            style={{
+              fontSize: `${getScaledFontSize(labelConfig.productNameSize, 11)}px`,
+            }}
           >
             {product.productName}
           </div>
         )}
 
         <div
-          className="w-full h-10 mb-1 opacity-80"
+          className={`w-full opacity-85 shrink-0 ${
+            isCompactHeight ? "h-6 my-0.5" : "h-9 my-0.5"
+          }`}
           style={{
             background:
-              "repeating-linear-gradient(90deg, #000, #000 1px, transparent 1px, transparent 3px)",
+              "repeating-linear-gradient(90deg, #111827, #111827 1px, transparent 1px, transparent 3px)",
           }}
-        ></div>
+        />
 
-        <div className="text-[10px] mb-1 font-mono">{product.code}</div>
-        {labelConfig.showPrice && (
-          <div
-            className="font-black"
-            style={{ fontSize: `${labelConfig.priceSize}px` }}
-          >
-            {product.price} {t("EGP")}
-          </div>
-        )}
+        <div className="flex items-center justify-center gap-2 leading-none">
+          <span className="text-[10px] font-mono text-gray-700">
+            {product.code}
+          </span>
+          {labelConfig.showPrice && (
+            <span
+              className="font-black text-gray-900"
+              style={{
+                fontSize: `${getScaledFontSize(labelConfig.priceSize, 12)}px`,
+              }}
+            >
+              {product.price} {t("EGP")}
+            </span>
+          )}
+        </div>
       </div>
     );
   };
 
   if (productsLoading || sizesLoading) return <Loader />;
+
+  const activeSizeObj = labelSizes.find((s) => s.id === selectedPaperSize);
 
   return (
     <div className="min-h-screen bg-gray-50 p-6" dir={isRTL ? "rtl" : "ltr"}>
@@ -502,15 +550,30 @@ const PrintBarcode = () => {
             <select
               value={selectedPaperSize}
               onChange={(e) => setSelectedPaperSize(e.target.value)}
-              className="w-full border-2 border-gray-200 rounded-xl px-4 py-3 bg-white hover:border-gray-300 transition-all outline-none font-medium mb-6 shadow-sm"
+              className="w-full border-2 border-gray-200 rounded-xl px-4 py-3 bg-white hover:border-gray-300 transition-all outline-none font-medium mb-3 shadow-sm"
             >
               <option value="">Select Paper Size (e.g. 50mm x 30mm)</option>
               {labelSizes.map((size) => (
                 <option key={size.id} value={size.id}>
-                  {size.name} — ({size.labelSize})
+                  {size.name}
+                  {size.labelSize && !size.name.includes(size.labelSize)
+                    ? ` — (${size.labelSize})`
+                    : ""}
                 </option>
               ))}
             </select>
+
+            {activeSizeObj && (
+              <div className="mb-6 px-4 py-2.5 rounded-xl bg-slate-50 border border-slate-200/80 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
+                <span className="font-semibold text-slate-800">
+                  {activeSizeObj.labelSize}
+                  {activeSizeObj.paperType ? ` • ${activeSizeObj.paperType}` : ""}
+                </span>
+                <span>
+                  {activeSizeObj.description || activeSizeObj.useCase || ""}
+                </span>
+              </div>
+            )}
 
             {selectedPaperSize && selectedProducts.length > 0 && (
               <div className="p-8 bg-gray-100/50 rounded-2xl border-2 border-dashed border-gray-200">
@@ -522,7 +585,7 @@ const PrintBarcode = () => {
                     <BarcodePreview
                       key={i}
                       product={prod}
-                      size={labelSizes.find((s) => s.id === selectedPaperSize)}
+                      size={activeSizeObj}
                       labelConfig={labelConfig}
                     />
                   ))}
