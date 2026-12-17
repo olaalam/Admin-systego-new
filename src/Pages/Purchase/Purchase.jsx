@@ -1,10 +1,10 @@
-import { useState, useMemo, Fragment } from "react";
+import { useState, useMemo, Fragment, useEffect } from "react";
 import DataTable from "@/components/DataTable";
 import Loader from "@/components/Loader";
 import useGet from "@/hooks/useGet";
 import { useTranslation } from "react-i18next";
 import { AppModules } from "@/config/modules";
-import { useNavigate } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 import {
   CalendarDays, X, CreditCard, AlertTriangle,
   Timer, Ban, PackageSearch, Box, CheckCircle2,
@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import PurchaseReturnsModal from "./PurchaseReturnsModal";
 import usePut from "@/hooks/usePut";
+import { deletePurchaseDraft } from "@/api/purchaseDraftApi";
 import { toast } from "react-toastify";
 import {
   Dialog,
@@ -23,10 +24,25 @@ import {
 const PurchasesPage = () => {
   const { t, i18n } = useTranslation();
   const navigate = useNavigate();
+  const location = useLocation();
   const isArabic = i18n.language === "ar";
+  const currentUser = JSON.parse(localStorage.getItem("user") || "{}");
+  const adminId =
+    currentUser?._id ||
+    currentUser?.id ||
+    currentUser?.user_id ||
+    "";
+  const draftFilterPath = adminId
+    ? `/api/admin/purchase/draft/${adminId}`
+    : null;
 
-  const [activeFilter, setActiveFilter] = useState("/api/admin/purchase");
-  const { data, loading, error } = useGet(activeFilter);
+  const [activeFilter, setActiveFilter] = useState(
+    new URLSearchParams(location.search).get("drafts") === "1" &&
+      draftFilterPath
+      ? draftFilterPath
+      : "/api/admin/purchase",
+  );
+  const { data, loading, refetch } = useGet(activeFilter);
   const [selectedPurchase, setSelectedPurchase] = useState(null);
   const [returnModalData, setReturnModalData] = useState({ isOpen: false, purchaseId: null });
 
@@ -40,10 +56,22 @@ const PurchasesPage = () => {
   const { putData: payInstallment, loading: isPaying } = usePut();
   const [payingInstallmentId, setPayingInstallmentId] = useState(null);
   const [selectedAccountId, setSelectedAccountId] = useState("");
+  const isDraftView = activeFilter.startsWith(
+    "/api/admin/purchase/draft/",
+  );
+
+  useEffect(() => {
+    const showDrafts =
+      new URLSearchParams(location.search).get("drafts") === "1";
+    if (showDrafts && draftFilterPath) {
+      setActiveFilter(draftFilterPath);
+    }
+  }, [location.search, draftFilterPath]);
 
   // --- 1. حساب الإحصائيات (Stats) للعرض في الأعلى ---
   const statsData = useMemo(() => {
     if (!data) return null;
+    if (isDraftView) return null;
 
     if (data.products) {
       return { type: 'products', count: data.count || 0, message: data.message };
@@ -60,11 +88,12 @@ const PurchasesPage = () => {
       later_count: data.stats?.later_count || 0,
       later_amount: data.stats?.later_amount?.toFixed(2) || 0,
     };
-  }, [data]);
+  }, [data, isDraftView]);
 
   // --- 2. تجميع البيانات للجدول ---
   const displayData = useMemo(() => {
     if (!data) return [];
+    if (isDraftView) return data.drafts || [];
     if (data.products) return data.products;
 
     const allPurchases = [
@@ -75,10 +104,55 @@ const PurchasesPage = () => {
     ];
 
     return allPurchases.sort((a, b) => new Date(b.date) - new Date(a.date));
-  }, [data]);
+  }, [data, isDraftView]);
 
   // --- 3. تعريف الأعمدة ديناميكياً ---
   const columns = useMemo(() => {
+    if (isDraftView) {
+      return [
+        {
+          key: "date",
+          header: t("Date"),
+          render: (date) =>
+            date
+              ? new Date(date).toLocaleDateString(isArabic ? "ar-EG" : "en-US")
+              : "---",
+        },
+        {
+          key: "warehouse_id",
+          header: t("Warehouse"),
+          render: (warehouse) => warehouse?.name || "---",
+        },
+        {
+          key: "supplier_id",
+          header: t("Supplier"),
+          render: (supplier) =>
+            supplier?.company_name ||
+            supplier?.username ||
+            supplier?.name ||
+            "---",
+        },
+        {
+          key: "grand_total",
+          header: t("Total"),
+          render: (value) => `${value || 0} ${t("EGP")}`,
+        },
+        {
+          key: "payment_status",
+          header: t("Status"),
+          render: (status) => t(status || "N/A"),
+        },
+        {
+          key: "createdAt",
+          header: t("Created At"),
+          render: (date) =>
+            date
+              ? new Date(date).toLocaleString(isArabic ? "ar-EG" : "en-US")
+              : "---",
+        },
+      ];
+    }
+
     if (activeFilter.includes("low-stock")) {
       return [
         { key: "code", header: t("Code") },
@@ -164,16 +238,48 @@ const PurchasesPage = () => {
         )
       }
     ];
-  }, [activeFilter, t, isArabic]);
+  }, [activeFilter, isDraftView, t, isArabic]);
 
   const filters = [
     { label: t("All"), path: "/api/admin/purchase", icon: <PackageSearch size={16} /> },
     { label: t("Low Stock"), path: "/api/admin/purchase/low-stock", icon: <AlertTriangle size={16} /> },
     { label: t("Expiring Soon"), path: "/api/admin/purchase/expiring", icon: <Timer size={16} /> },
     { label: t("Expired"), path: "/api/admin/purchase/expired", icon: <Ban size={16} /> },
+    ...(draftFilterPath
+      ? [
+          {
+            label: t("Drafts"),
+            path: draftFilterPath,
+            icon: <FileText size={16} />,
+          },
+        ]
+      : []),
   ];
 
   const currentFilter = filters.find(f => f.path === activeFilter);
+
+  const handleDeleteDraft = async (draft) => {
+    if (!draft?._id) return;
+    if (!window.confirm(t("Are you sure?"))) return;
+
+    try {
+      const response = await deletePurchaseDraft(draft._id);
+      if (!response?.success) {
+        throw new Error(response?.message || "Failed to delete purchase draft");
+      }
+      toast.success(
+        response?.data?.message ||
+          (isArabic ? "تم حذف المسودة" : "Purchase draft deleted"),
+      );
+      await refetch();
+    } catch (deleteError) {
+      toast.error(
+        deleteError.response?.data?.message ||
+          deleteError.message ||
+          (isArabic ? "تعذر حذف المسودة" : "Failed to delete purchase draft"),
+      );
+    }
+  };
 
   const handlePayInstallment = async (installmentId) => {
     if (!selectedAccountId) {
@@ -285,7 +391,12 @@ const PurchasesPage = () => {
           title={activeFilter === "/api/admin/purchase" ? t("Purchases") : (currentFilter?.label || t("Purchases"))}
           addButtonText={t("Add Purchase")}
           onAdd={() => {}}
-          onEdit={(item) => navigate(`edit/${item._id}`)}
+          onEdit={(item) =>
+            isDraftView
+              ? navigate("add", { state: { draft: item } })
+              : navigate(`edit/${item._id}`)
+          }
+          onDelete={isDraftView ? handleDeleteDraft : null}
           showActions={true}
           addPath="add"
           moduleName={AppModules.PURCHASE}

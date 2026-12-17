@@ -15,10 +15,16 @@ import {
   Plus,
   ShoppingCart,
   ArrowLeft,
+  FileText,
 } from "lucide-react";
 import { toast } from "react-toastify";
 import SmartSearch from "@/components/SmartSearch";
 import api from "@/api/api";
+import {
+  createPurchaseDraft,
+  deletePurchaseDraft,
+  updatePurchaseDraft,
+} from "@/api/purchaseDraftApi";
 import { matchesProductSearch } from "@/lib/utils";
 
 const PurchaseAdd = () => {
@@ -29,11 +35,15 @@ const PurchaseAdd = () => {
   const resolveState = location.state;
   const isFromStocktake = Boolean(resolveState?.fromStocktakeResolve);
   const prefilledRef = useRef(false);
+  const draftLoadedRef = useRef(false);
+  const draft = resolveState?.draft;
 
   const { postData, loading } = usePost("/api/admin/purchase");
   const { data: selection } = useGet("api/admin/purchase/selection");
   const [searchProduct, setSearchProduct] = useState("");
   const [selectedProductIds, setSelectedProductIds] = useState([]);
+  const [draftId, setDraftId] = useState(draft?._id || null);
+  const [draftSaving, setDraftSaving] = useState(false);
   const [formData, setFormData] = useState({
     date: new Date().toISOString().split("T")[0],
     warehouse_id: resolveState?.warehouseId
@@ -51,6 +61,76 @@ const PurchaseAdd = () => {
     financials: [{ financial_id: "", payment_amount: 0 }],
     installments: [],
   });
+
+  useEffect(() => {
+    if (!draft || draftLoadedRef.current) return;
+    draftLoadedRef.current = true;
+
+    const purchaseItems = (draft.purchase_items || []).flatMap((item) => {
+      const productId = item.product_id?._id || item.product_id || "";
+      const baseName = item.name || item.product_id?.name || "Product";
+
+      if (item.variations?.length) {
+        return item.variations.map((variation) => ({
+          product_id: productId,
+          variant_id:
+            variation.product_price_id?._id ||
+            variation.product_price_id ||
+            null,
+          name: baseName,
+          quantity: Number(variation.quantity) || 0,
+          unit_cost: Number(variation.unit_cost) || 0,
+          avg_cost: Number(variation.unit_cost) || 0,
+          tax: Number(item.tax) || 0,
+          discount: Number(item.discount) || 0,
+          exp_ability: Boolean(item.exp_ability),
+          expiry_date: item.expiry_date
+            ? item.expiry_date.split("T")[0]
+            : null,
+        }));
+      }
+
+      return [
+        {
+          product_id: productId,
+          variant_id: item.variant_id?._id || item.variant_id || null,
+          name: baseName,
+          quantity: Number(item.quantity) || 0,
+          unit_cost: Number(item.unit_cost) || 0,
+          avg_cost: Number(item.avg_cost || item.unit_cost) || 0,
+          tax: Number(item.tax) || 0,
+          discount: Number(item.discount) || 0,
+          exp_ability: Boolean(item.exp_ability),
+          expiry_date: item.expiry_date
+            ? item.expiry_date.split("T")[0]
+            : null,
+        },
+      ];
+    });
+
+    setFormData({
+      date: draft.date ? draft.date.split("T")[0] : "",
+      warehouse_id: draft.warehouse_id?._id || draft.warehouse_id || "",
+      supplier_id: draft.supplier_id?._id || draft.supplier_id || "",
+      tax_id: draft.tax_id?._id || draft.tax_id || "",
+      payment_status: draft.payment_status || "full",
+      shipping_cost: Number(draft.shipping_cost) || 0,
+      discount: Number(draft.discount) || 0,
+      exchange_rate: Number(draft.exchange_rate) || 1,
+      purchase_items: purchaseItems,
+      financials: (draft.financials || []).map((financial) => ({
+        financial_id:
+          financial.financial_id?._id ||
+          financial.financial_id ||
+          "",
+        payment_amount: Number(financial.payment_amount) || 0,
+      })),
+      installments: (draft.installments || []).map((installment) => ({
+        date: installment.date ? installment.date.split("T")[0] : "",
+        amount: Number(installment.amount) || 0,
+      })),
+    });
+  }, [draft]);
   // معالجة المنتجات للبحث
   const processedProducts = useMemo(() => {
     if (!selection?.products) return [];
@@ -405,18 +485,7 @@ const PurchaseAdd = () => {
     setSelectedProductIds([]);
     setSearchProduct("");
   };
-  const handleSave = async () => {
-    // استخدم handleUpdate في ملف الـ Edit
-    const missingExpiry = totals.itemsWithNetCost.find(
-      (item) => item.exp_ability && !item.expiry_date,
-    );
-    if (missingExpiry) {
-      return toast.error(
-        `${t("Expiry date is required for product")}: ${missingExpiry.name}`,
-      );
-    }
-
-    // --- بداية خوارزمية التجميع (Grouping) ---
+  const buildPurchasePayload = () => {
     const groupedItemsMap = {};
 
     totals.itemsWithNetCost.forEach((item) => {
@@ -455,9 +524,7 @@ const PurchaseAdd = () => {
       }
     });
 
-    // تحويل الكائن إلى مصفوفة نهائية جاهزة للإرسال
     const finalPurchaseItems = Object.values(groupedItemsMap);
-    // --- نهاية خوارزمية التجميع ---
 
     let finalFinancials = formData.financials;
     if (formData.payment_status === "full" && finalFinancials.length > 0) {
@@ -483,6 +550,55 @@ const PurchaseAdd = () => {
       payload.installments.push({ date: qDate, amount: qAmt });
     }
 
+    return payload;
+  };
+
+  const handleSaveDraft = async () => {
+    setDraftSaving(true);
+    try {
+      const payload = buildPurchasePayload();
+      if (!payload.date) delete payload.date;
+      if (!payload.warehouse_id) delete payload.warehouse_id;
+      if (!payload.supplier_id) delete payload.supplier_id;
+      if (!payload.tax_id) delete payload.tax_id;
+      const response = draftId
+        ? await updatePurchaseDraft(draftId, payload)
+        : await createPurchaseDraft(payload);
+
+      if (!response?.success) {
+        throw new Error(response?.message || "Failed to save purchase draft");
+      }
+
+      const savedDraft = response?.data?.draft;
+      if (savedDraft?._id) setDraftId(savedDraft._id);
+
+      toast.success(
+        response?.data?.message ||
+          (isArabic ? "تم حفظ المسودة بنجاح" : "Purchase draft saved"),
+      );
+      navigate("/purchase?drafts=1");
+    } catch (error) {
+      toast.error(
+        error.response?.data?.message ||
+          error.message ||
+          (isArabic ? "تعذر حفظ المسودة" : "Failed to save purchase draft"),
+      );
+    } finally {
+      setDraftSaving(false);
+    }
+  };
+
+  const handleSave = async () => {
+    const missingExpiry = totals.itemsWithNetCost.find(
+      (item) => item.exp_ability && !item.expiry_date,
+    );
+    if (missingExpiry) {
+      return toast.error(
+        `${t("Expiry date is required for product")}: ${missingExpiry.name}`,
+      );
+    }
+
+    const payload = buildPurchasePayload();
     if (!payload.tax_id) delete payload.tax_id;
     if (!payload.supplier_id) delete payload.supplier_id;
 
@@ -493,6 +609,19 @@ const PurchaseAdd = () => {
     try {
       const response = await postData(payload); // استخدم putData في ملف الـ Edit
       if (response) {
+        if (draftId) {
+          try {
+            await deletePurchaseDraft(draftId);
+          } catch (deleteError) {
+            console.error("Failed to delete converted draft:", deleteError);
+            toast.warning(
+              isArabic
+                ? "تم إنشاء الشراء، ولكن تعذر حذف المسودة"
+                : "Purchase created, but the draft could not be deleted",
+            );
+          }
+        }
+
         if (
           isFromStocktake &&
           resolveState?.stocktakeId &&
@@ -1224,9 +1353,27 @@ const PurchaseAdd = () => {
         </div>
 
         <button
+          type="button"
+          onClick={handleSaveDraft}
+          disabled={draftSaving || loading}
+          className="w-full mt-12 bg-white border border-gray-300 hover:bg-gray-50 text-gray-700 py-4 rounded-2xl font-black text-lg transition-all flex items-center justify-center gap-3 disabled:opacity-50"
+        >
+          <FileText size={22} />
+          {draftSaving
+            ? t("Processing...")
+            : draftId
+              ? isArabic
+                ? "تحديث المسودة"
+                : "Update Draft"
+              : isArabic
+                ? "حفظ كمسودة"
+                : "Save as Draft"}
+        </button>
+
+        <button
           onClick={handleSave}
           disabled={loading}
-          className="w-full mt-12 bg-red-600 hover:bg-red-700 text-white py-5 rounded-2xl font-black text-xl transition-all shadow-2xl shadow-red-100/50 flex items-center justify-center gap-3"
+          className="w-full mt-4 bg-red-600 hover:bg-red-700 text-white py-5 rounded-2xl font-black text-xl transition-all shadow-2xl shadow-red-100/50 flex items-center justify-center gap-3"
         >
           {loading ? (
             t("Processing...")
