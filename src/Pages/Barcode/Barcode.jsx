@@ -2,7 +2,7 @@ import React, { useState } from "react";
 import { Trash2, FileText, Loader as LoaderIcon, Plus } from "lucide-react";
 import Loader from "@/components/Loader";
 import useGet from "@/hooks/useGet";
-import usePost from "@/hooks/usePost";
+import JsBarcode from "jsbarcode";
 import { toast } from "react-toastify";
 import SmartSearch from "@/components/SmartSearch";
 import { useTranslation } from "react-i18next";
@@ -20,6 +20,48 @@ const CUSTOM_LABEL_SIZES = [
   },
 ];
 
+const escapeHtml = (s = "") =>
+  String(s).replace(
+    /[&<>"']/g,
+    (c) =>
+      ({
+        "&": "&amp;",
+        "<": "&lt;",
+        ">": "&gt;",
+        '"': "&quot;",
+        "'": "&#39;",
+      })[c],
+  );
+
+// يولّد باركود حقيقي SVG يتمدد على عرض الحاوية
+const buildBarcodeSvg = (code) => {
+  if (code === undefined || code === null || String(code).trim() === "") {
+    return "";
+  }
+  try {
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+    JsBarcode(svg, String(code), {
+      format: "CODE128", // يقبل أي كود. لو كل أكوادك EAN-13 صحيحة ممكن تستخدم "EAN13"
+      displayValue: false, // الرقم بنكتبه إحنا تحت الباركود
+      margin: 0,
+      height: 40,
+      width: 2,
+    });
+    const w = parseFloat(svg.getAttribute("width"));
+    const h = parseFloat(svg.getAttribute("height"));
+    if (!svg.getAttribute("viewBox")) {
+      svg.setAttribute("viewBox", `0 0 ${w} ${h}`);
+    }
+    svg.setAttribute("preserveAspectRatio", "none");
+    svg.removeAttribute("width");
+    svg.removeAttribute("height");
+    return svg.outerHTML;
+  } catch (err) {
+    console.error("Barcode generation failed:", err);
+    return "";
+  }
+};
+
 const PrintBarcode = () => {
   // Data Fetching
   const { data: productsData, loading: productsLoading } =
@@ -27,14 +69,12 @@ const PrintBarcode = () => {
   const { data: sizesData, loading: sizesLoading } = useGet(
     "/api/admin/label/sizes",
   );
-  const { postData: generateLabels, loading: isSubmitting } = usePost(
-    "/api/admin/label/generate",
-  );
 
   // State Management
   const [searchTerm, setSearchTerm] = useState("");
   const [selectedProducts, setSelectedProducts] = useState([]);
   const [selectedPaperSize, setSelectedPaperSize] = useState("");
+  const [isPrinting, setIsPrinting] = useState(false);
   const { t, i18n } = useTranslation();
   const isRTL = i18n.language === "ar";
 
@@ -43,9 +83,9 @@ const PrintBarcode = () => {
     showPrice: true,
     showPromotionalPrice: true,
     showBrand: true,
-    productNameSize: 15,
-    priceSize: 15,
-    brandSize: 15,
+    productNameSize: 7,
+    priceSize: 8,
+    brandSize: 6,
   });
 
   const products = productsData?.products || [];
@@ -187,49 +227,126 @@ const PrintBarcode = () => {
     }
   };
 
-  // --- 3. Print Logic ---
-  const handleSubmit = async () => {
-    if (selectedProducts.length === 0 || !selectedPaperSize) {
+  // --- 3. Print Logic (محلي بدون الباك) ---
+  const handleLocalPrint = () => {
+    const sizeObj = labelSizes.find((s) => s.id === selectedPaperSize);
+
+    if (selectedProducts.length === 0 || !sizeObj) {
       toast.warn(`${t("Please select products")} ${t("and a paper size")}`);
       return;
     }
 
-    const payload = {
-      products: selectedProducts.map((p) => ({
-        productId: p.productId,
-        productPriceId: p.productPriceId,
-        quantity: p.quantity,
-      })),
-      labelConfig: {
-        ...labelConfig,
-        productNameSize: parseInt(labelConfig.productNameSize),
-        priceSize: parseInt(labelConfig.priceSize),
-        brandSize: parseInt(labelConfig.brandSize),
-      },
-      paperSize: selectedPaperSize,
-    };
+    const dim = sizeObj.labelSize?.match(
+      /(\d+\.?\d*)mm\s*[×x]\s*(\d+\.?\d*)mm/i,
+    );
+    if (!dim) {
+      toast.error("Invalid label size");
+      return;
+    }
+    const widthMm = parseFloat(dim[1]);
+    const heightMm = parseFloat(dim[2]);
+
+    setIsPrinting(true);
 
     try {
-      const responseData = await generateLabels(payload, null, {
-        responseType: "blob",
-      });
-      const blob = new Blob([responseData], { type: "application/pdf" });
-      const url = window.URL.createObjectURL(blob);
+      const labelsHtml = selectedProducts
+        .flatMap((p) => Array.from({ length: p.quantity }, () => p))
+        .map(
+          (p) => `
+      <div class="label">
+        ${
+          labelConfig.showBrand && p.brandName
+            ? `<div class="txt" style="font-size:${parseFloat(labelConfig.brandSize) || 6}pt">${escapeHtml(p.brandName)}</div>`
+            : ""
+        }
+        ${
+          labelConfig.showProductName
+            ? `<div class="txt" style="font-size:${parseFloat(labelConfig.productNameSize) || 7}pt">${escapeHtml(p.productName)}</div>`
+            : ""
+        }
+        <div class="bars">${buildBarcodeSvg(p.code)}</div>
+        <div class="code">
+          <span>${escapeHtml(p.code)}</span>
+          ${
+            labelConfig.showPrice
+              ? `<span class="price" style="font-size:${parseFloat(labelConfig.priceSize) || 8}pt">${escapeHtml(p.price)} ${escapeHtml(t("EGP"))}</span>`
+              : ""
+          }
+        </div>
+      </div>`,
+        )
+        .join("");
+
+      const html = `<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+  @page { size: ${widthMm}mm ${heightMm}mm; margin: 0; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; }
+  .label {
+    width: ${widthMm}mm;
+    height: ${heightMm}mm;
+    padding: 1mm 1.5mm;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    page-break-after: always;
+    break-after: page;
+    font-family: Arial, sans-serif;
+    text-align: center;
+  }
+  .label:last-child { page-break-after: auto; break-after: auto; }
+  .txt {
+    line-height: 1.1;
+    max-width: 100%;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    font-weight: 600;
+  }
+  .bars { width: 100%; flex: 1 1 auto; min-height: 0; margin: 0.5mm 0; }
+  .bars svg { width: 100%; height: 100%; display: block; }
+  .code {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 2mm;
+    font-size: 6.5pt;
+    line-height: 1;
+    white-space: nowrap;
+    font-family: monospace;
+  }
+  .price { font-weight: 900; font-family: Arial, sans-serif; }
+</style>
+</head>
+<body>${labelsHtml}</body>
+</html>`;
 
       const iframe = document.createElement("iframe");
-      iframe.style.display = "none";
-      iframe.src = url;
+      iframe.style.cssText =
+        "position:fixed;right:0;bottom:0;width:0;height:0;border:0;";
       document.body.appendChild(iframe);
 
       iframe.onload = () => {
         setTimeout(() => {
           iframe.contentWindow.focus();
           iframe.contentWindow.print();
-        }, 1200);
+          setIsPrinting(false);
+          setTimeout(() => {
+            if (iframe.parentNode) iframe.parentNode.removeChild(iframe);
+          }, 60000);
+        }, 300);
       };
+
+      iframe.srcdoc = html;
     } catch (error) {
-      console.error("Error generating labels:", error);
+      console.error("Error printing labels:", error);
       toast.error(t("Failedtogenerateprintfile"));
+      setIsPrinting(false);
     }
   };
 
@@ -289,13 +406,10 @@ const PrintBarcode = () => {
         )}
 
         <div
-          className={`w-full opacity-85 shrink-0 ${
+          className={`w-full shrink-0 [&>svg]:w-full [&>svg]:h-full [&>svg]:block ${
             isCompactHeight ? "h-6 my-0.5" : "h-9 my-0.5"
           }`}
-          style={{
-            background:
-              "repeating-linear-gradient(90deg, #111827, #111827 1px, transparent 1px, transparent 3px)",
-          }}
+          dangerouslySetInnerHTML={{ __html: buildBarcodeSvg(product.code) }}
         />
 
         <div className="flex items-center justify-center gap-2 leading-none">
@@ -535,7 +649,7 @@ const PrintBarcode = () => {
                     }
                     className="w-full border border-gray-200 rounded-lg p-2 text-xs font-bold outline-none focus:border-gray-400 shadow-sm"
                   />
-                  <span className="text-[10px] text-gray-400">px</span>
+                  <span className="text-[10px] text-gray-400">pt</span>
                 </div>
               </div>
             ))}
@@ -595,20 +709,18 @@ const PrintBarcode = () => {
           </div>
 
           <button
-            onClick={handleSubmit}
+            onClick={handleLocalPrint}
             disabled={
-              isSubmitting ||
-              selectedProducts.length === 0 ||
-              !selectedPaperSize
+              isPrinting || selectedProducts.length === 0 || !selectedPaperSize
             }
             className="w-full bg-gradient-to-r from-gray-600 to-indigo-600 hover:from-gray-700 hover:to-indigo-700 text-white py-4 rounded-xl font-black text-lg shadow-xl hover:shadow-gray-200 transition-all disabled:from-gray-300 disabled:to-gray-400 disabled:shadow-none flex items-center justify-center gap-3"
           >
-            {isSubmitting ? (
+            {isPrinting ? (
               <LoaderIcon className="animate-spin" />
             ) : (
               <FileText className="w-6 h-6" />
             )}
-            {isSubmitting
+            {isPrinting
               ? t("generating_print_file")
               : t("generate_and_print_labels")}
           </button>
