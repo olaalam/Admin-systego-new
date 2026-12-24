@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useMemo } from "react";
 import Loader from "@/components/Loader";
 import DeleteDialog from "@/components/DeleteForm";
 import useGet from "@/hooks/useGet";
@@ -7,7 +7,7 @@ import { useTranslation } from "react-i18next";
 import { AppModules } from "@/config/modules";
 import { hasPermission } from "@/lib/checkPermission";
 import { useNavigate } from "react-router-dom";
-import { Eye, Trash2, Edit, Phone, Mail, MapPin } from "lucide-react";
+import { Eye, Trash2, Edit, Phone, Mail, MapPin, Search, X } from "lucide-react";
 import {
   Dialog,
   DialogContent,
@@ -43,9 +43,40 @@ const Customer = () => {
 
   const [deleteTarget, setDeleteTarget] = useState(null);
   const [ordersCustomer, setOrdersCustomer] = useState(null);
+  const [searchQuery, setSearchQuery] = useState("");
   const { t, i18n } = useTranslation();
   const isRTL = i18n.language === "ar";
   const customers = data?.customers || [];
+
+  // Filter customers based on search query
+  const filteredCustomers = useMemo(() => {
+    const query = searchQuery.trim().toLowerCase();
+    if (!query) return customers;
+
+    return customers.filter((c) => {
+      const name = (c.name || "").toLowerCase();
+      const email = (c.email || "").toLowerCase();
+      const phone = (c.phone_number || "").toLowerCase();
+      const address = (c.address || "").toLowerCase();
+      const group = (
+        c.customer_group_id?.name ||
+        c.customer_group ||
+        ""
+      ).toLowerCase();
+      const hasMatchingOrder = (c.orders || []).some((o) =>
+        (o.reference || "").toLowerCase().includes(query),
+      );
+
+      return (
+        name.includes(query) ||
+        email.includes(query) ||
+        phone.includes(query) ||
+        address.includes(query) ||
+        group.includes(query) ||
+        hasMatchingOrder
+      );
+    });
+  }, [customers, searchQuery]);
 
   // 🔐 صلاحيات العميل
   const canAdd = hasPermission(AppModules.CUSTOMER, "add");
@@ -62,33 +93,86 @@ const Customer = () => {
   };
 
   if (loading) return <Loader />;
-  {
-    error && !error.includes("404") && (
-      <div className="mb-4 p-4 bg-red-50 text-red-600 rounded-lg border border-red-100">
-        {t("Errorloadingcustomers")}: {error}
-      </div>
-    );
-  }
 
   return (
     <div className="p-6 bg-gray-100 min-h-screen">
-      <div className="flex items-center justify-between mb-6">
+      {error && !error.includes("404") && (
+        <div className="mb-4 p-4 bg-red-50 text-red-600 rounded-lg border border-red-100">
+          {t("Errorloadingcustomers")}: {error}
+        </div>
+      )}
+
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
         <h1 className="text-2xl font-bold text-gray-800">
           {t("customer_management")}
         </h1>
-        {canAdd && (
-          <Button onClick={() => navigate("add")}>{t("add_customer")}</Button>
-        )}
+
+        <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 w-full sm:w-auto">
+          {/* Search Input */}
+          <div className="relative w-full sm:w-72 md:w-80">
+            <Search
+              className={`w-4 h-4 text-gray-400 absolute top-1/2 -translate-y-1/2 pointer-events-none ${
+                isRTL ? "right-3" : "left-3"
+              }`}
+            />
+            <input
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder={
+                isRTL
+                  ? "بحث بالاسم، الهاتف، البريد، أو رقم الطلب..."
+                  : "Search by name, phone, email, or order..."
+              }
+              className={`w-full py-2 text-sm bg-white border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary/30 focus:border-primary transition-colors ${
+                isRTL ? "pr-9 pl-8" : "pl-9 pr-8"
+              }`}
+            />
+            {searchQuery && (
+              <button
+                type="button"
+                onClick={() => setSearchQuery("")}
+                className={`absolute top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 p-0.5 ${
+                  isRTL ? "left-2.5" : "right-2.5"
+                }`}
+                title={isRTL ? "مسح البحث" : "Clear search"}
+              >
+                <X className="w-4 h-4" />
+              </button>
+            )}
+          </div>
+
+          {canAdd && (
+            <Button onClick={() => navigate("add")} className="shrink-0">
+              {t("add_customer")}
+            </Button>
+          )}
+        </div>
       </div>
 
-      {customers.length === 0 && (
-        <div className="text-center text-gray-500 py-10">
-          {isRTL ? "لا يوجد عملاء" : "No customers"}
+      {/* Results count when searching */}
+      {searchQuery.trim() && (
+        <div className="mb-4 text-sm text-gray-600">
+          {isRTL
+            ? `تم العثور على ${filteredCustomers.length} من أصل ${customers.length} عميل`
+            : `Showing ${filteredCustomers.length} of ${customers.length} customers`}
+        </div>
+      )}
+
+      {filteredCustomers.length === 0 && (
+        <div className="text-center text-gray-500 py-10 bg-white rounded-xl border border-gray-200">
+          {searchQuery.trim()
+            ? isRTL
+              ? "لا يوجد عملاء مطابقون لبحثك"
+              : "No customers match your search"
+            : isRTL
+              ? "لا يوجد عملاء"
+              : "No customers"}
         </div>
       )}
 
       <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
-        {customers.map((c) => {
+        {filteredCustomers.map((c) => {
           const orders = c.orders || [];
           const statusCounts = c.statusCounts || {};
           return (
@@ -294,7 +378,6 @@ const Customer = () => {
                     {(ordersCustomer.orders || []).length}
                   </Badge>
                 )}
-                {/* pending total removed per user request */}
               </div>
 
               {(ordersCustomer.orders || []).length > 0 && (
