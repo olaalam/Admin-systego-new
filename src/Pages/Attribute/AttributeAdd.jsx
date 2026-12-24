@@ -11,21 +11,22 @@ const VariationAdd = () => {
   const navigate = useNavigate();
   const { t } = useTranslation();
 
-const fields = [
-  { key: "ar_name", label: t("NameArabic"), required: true },
-  { key: "name", label: t("NameEnglish"), required: false },
-  {
-    key: "options",
-    label: t("Options"),
-    type: "array", // Array input
-    uniqueSubKey: "name",
-    subFields: [
-      { key: "name", label: t("OptionName"), required: true },
-      // ✅ type: "switch" بدل checkbox
-      { key: "status", label: t("Status"), type: "switch", initialValue: true },
-    ],
-  },
-];
+  const fields = [
+    { key: "ar_name", label: t("NameArabic"), required: true },
+    { key: "name", label: t("NameEnglish"), required: false },
+    {
+      key: "options",
+      label: t("Options"),
+      type: "array", // Array input
+      uniqueSubKey: "name",
+      subFields: [
+        { key: "name", label: t("OptionName"), required: true },
+        { key: "ar_name", label: t("OptionNameAr"), required: true },
+        // ✅ type: "switch" بدل checkbox
+        { key: "status", label: t("Status"), type: "switch", initialValue: true },
+      ],
+    },
+  ];
 
   // ✅ استخدام Hook: جلب الدالة postData وحالة التحميل loading
   const { postData, loading } = usePost("/api/admin/variation");
@@ -52,18 +53,19 @@ const fields = [
         ar_name: data.ar_name,
         options: validOptions.map((opt) => ({
           name: opt.name.trim(),
-          status: opt.status ?? false, 
+          ar_name: opt.ar_name.trim(),
+          status: opt.status ?? false,
         })),
       };
 
       console.log("🚀 Sending payload:", payload);
 
       // ⭐️ يتم إرسال البيانات وإدارة التحميل والأخطاء بواسطة Hook usePost
-      await postData(payload); 
+      await postData(payload);
 
       toast.success(t("Variationaddedsuccessfully"));
       // ✅ تعديل مسار التنقل ليكون مطابقًا لـ Variations (افتراضًا)
-      navigate("/attribute"); 
+      navigate("/attribute");
     } catch (err) {
       // ✅ التعامل مع الأخطاء كما هو معتاد (يُفترض أن usePost يعيد الخطأ بعد معالجته)
       const errorMessage =
@@ -86,7 +88,7 @@ const fields = [
     <div className="p-6">
       <AddPage
         title={t("AddVariation")}
-  description={t("AddVariationDescription")}
+        description={t("AddVariationDescription")}
         fields={fields}
         onSubmit={handleSubmit}
         // ✅ تعديل مسار الإلغاء ليكون مطابقًا لـ Variations (افتراضًا)

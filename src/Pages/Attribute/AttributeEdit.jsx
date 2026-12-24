@@ -43,6 +43,7 @@ export default function AttributeEdit() {
       onRemove: handleRemoveOption,
       subFields: [
         { key: "name", label: t("OptionName"), required: true },
+        { key: "ar_name", label: t("OptionNameAr"), required: true },
         { key: "status", label: t("Status"), type: "switch", initialValue: true },
       ],
     },
@@ -65,6 +66,7 @@ export default function AttributeEdit() {
           return {
             id: optId,
             name: opt.name,
+            ar_name: opt.ar_name,
             status: opt.status ?? true,
           };
         });
@@ -133,6 +135,7 @@ export default function AttributeEdit() {
         options: validOptions.map((opt) => {
           const optPayload = {
             name: opt.name.trim(),
+            ar_name: opt.ar_name.trim(),
             status: opt.status ?? false,
           };
           const optId = opt.id || opt._id;
